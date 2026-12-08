@@ -1,8 +1,8 @@
 // 무협 사전 — 채팅 속 무협 용어를 색칠하고, 팝업 또는 각주로 해설
-// v1.8.2 — 변경 내역은 CHANGELOG.md
+// v1.8.3 — 변경 내역은 CHANGELOG.md
 // 기본 용어 추가: dictionary.json 에 "용어": ["분류","한자","뜻","각주(선택)"] 한 줄 추가 (줄 끝 쉼표 주의)
 (async () => { try {
-  const VERSION = '1.8.2';
+  const VERSION = '1.8.3';
   const ctx = () => SillyTavern.getContext();
   const CATS = ['무공','경지','문파','호칭','병기','강호','무림인','삼국지','선협'];
   const CAT_COLOR = { 무공: '#e5675c', 경지: '#e6a23c', 문파: '#5aa9e6', 호칭: '#b48ae6', 병기: '#9aa5b1', 강호: '#4cc38a', 무림인: '#e68ab8', 삼국지: '#d4a017', 선협: '#a875d4' };
@@ -674,6 +674,24 @@
     };
     return val('obj');
   };
+  // 칸 이름("k" "c" "m" "n")을 기준으로 잘라 읽는다. 모델이 따옴표 대신 」「로 칸을 나눠도(…직책.」「n":"…) 다음 칸을 삼키지 않는다
+  const unesc = v => v.replace(/\\n/g, '\n').replace(/\\(["\\/])/g, '$1');
+  const trimValue = v => unesc(v.replace(/\s*["”」]?[\s,}\]]*$/, '')).trim();
+  const DEBRIS = /[{}]|["“”「」]\s*[:：]|[:：]\s*["“「]\s*$|"\s*,\s*"/;
+  const readFields = chunk => {
+    const marks = [...chunk.matchAll(/["“”「'{,]\s*([kcmn])\s*["”」']\s*[:：]\s*["“「']/g)];
+    const o = {};
+    marks.forEach((mk, i) => {
+      if (Object.hasOwn(o, mk[1])) return; // 같은 칸이 또 나오면 다른 항목이 섞인 것
+      o[mk[1]] = trimValue(chunk.slice(mk.index + mk[0].length, marks[i + 1]?.index));
+    });
+    return o.m && !DEBRIS.test(o.m) ? { ...o, n: o.n && !DEBRIS.test(o.n) ? o.n : '' } : null;
+  };
+  // 항목 하나가 깨져도 나머지는 살린다. 깨진 항목과 중간에 잘린 마지막 항목은 버린다
+  const ITEM = /\{\s*["“「']\s*k/;
+  const readItems = body => body.split(new RegExp('(?=' + ITEM.source + ')')).filter(c => ITEM.test(c) && c.includes('}'))
+    .map(c => { const v = tryJson(c.slice(0, c.lastIndexOf('}') + 1)); return v && typeof v.m === 'string' ? v : readFields(c); })
+    .filter(o => o && typeof o.k === 'string' && o.k && !DEBRIS.test(o.k));
   const hasContent = v => Array.isArray(v) ? v.length > 0 : !!v && typeof v === 'object' && Object.values(v).some(x => typeof x === 'string' && x.trim());
   // text: true면 문장 풀이용 — {x, t}를 찾고, JSON이 아예 아니면 글 전체를 풀이로 쓴다
   const parse = (t, a, b, { text = false } = {}) => {
@@ -694,6 +712,8 @@
       }
     }
     if (i >= 0) {
+      const own = a === '[' ? readItems(body.slice(i)) : readFields(body.slice(i));
+      if (hasContent(own)) return own;
       const v = looseJson(body.slice(i));
       if (hasContent(v) && (a === '[' || typeof v.m === 'string')) return v;
     }
@@ -708,12 +728,18 @@
   const parseText = body => {
     const ok = v => {
       const x = [v?.x, v?.m].find(o => typeof o === 'string' && o.trim());
-      return x ? { x: x.trim(), t: Array.isArray(v.t) ? v.t : [] } : null;
+      return x ? { x: x.trim(), t: (Array.isArray(v.t) ? v.t : []).filter(o => typeof o?.m === 'string' && !DEBRIS.test(o.m)) } : null;
     };
     const first = body.indexOf('{');
     if (first >= 0) {
       const strict = ok(tryJson(body.slice(first, body.lastIndexOf('}') + 1)));
       if (strict) return strict;
+      const xm = /["“「'{,]\s*x\s*["”」']\s*[:：]\s*["“「']/.exec(body), tm = /["“”「',]\s*t\s*["”」']\s*[:：]\s*\[/.exec(body);
+      if (xm) {
+        const from = xm.index + xm[0].length;
+        const x = trimValue(body.slice(from, tm && tm.index >= from ? tm.index : undefined));
+        if (x && !DEBRIS.test(x)) return { x, t: tm ? readItems(body.slice(tm.index)) : [] };
+      }
       for (let i = first, n = 0; i >= 0 && n < 5; i = body.indexOf('{', i + 1), n++) {
         // 안쪽 단어 항목({"k":…})의 뜻을 문장 풀이로 착각하지 않게 한다
         if (n && /^\{\s*["“']?k["”']?\s*[:：]/.test(body.slice(i))) continue;
@@ -743,7 +769,7 @@
   // 새 용어 풀이가 기본 사전과 같은 말투가 되도록 실제 항목 몇 개를 예시로 보여 준다
   const STYLE_SAMPLES = ['내공', '표사', '적벽', '고육지계', '영근', '집령진']
     .filter(k => D[k]).map(k => JSON.stringify({ k, c: D[k][0], m: D[k][2], n: D[k][3] || '' })).join('\n');
-  const SYS = '너는 무협·삼국지·선협 소설 용어 해설가다. 선협 고유 표현은 선협으로 분류한다. 삼국지의 정사와 연의 묘사가 다르면 구분한다. 경지 순서나 설정이 작품마다 다르면 각주에 밝힌다. 한국어로 짧고 쉽게 설명하되, 뜻과 각주 모두 존댓말(~입니다, ~합니다, ~해요, ~이에요, ~세요 등)을 절대 쓰지 말고 간결한 사전체(명사형 종결 또는 ~함/~임 체)로만 통일한다. 뜻(m)은 기존 사전처럼 「화살을 쏘는 병기.」「촉 지역(지금의 사천). 유비의 근거지.」처럼 핵심을 명사구로 쓴다. 각주(n)도 「적은 병력으로 큰 군세를 막는 데 쓰임.」처럼 짧게 쓴다. 용어의 뜻이나 사실은 그대로 유지한다. 뜻은 40자 안팎, 각주는 50자 안팎으로, 아래 기존 사전 항목(JSON)과 같은 말투·길이로 쓴다.\n' + STYLE_SAMPLES + '\n요청한 JSON만 출력한다(설명·코드블록·생각 과정 금지). 분류(c)는 ' + CATS.join('/') + ' 중 하나.';
+  const SYS = '너는 무협·삼국지·선협 소설 용어 해설가다. 선협 고유 표현은 선협으로 분류한다. 삼국지의 정사와 연의 묘사가 다르면 구분한다. 경지 순서나 설정이 작품마다 다르면 각주에 밝힌다. 한국어로 짧고 쉽게 설명하되, 뜻과 각주 모두 존댓말(~입니다, ~합니다, ~해요, ~이에요, ~세요 등)을 절대 쓰지 말고 간결한 사전체(명사형 종결 또는 ~함/~임 체)로만 통일한다. 뜻(m)은 핵심을 명사구로 쓰고 각주(n)도 짧게 쓴다. 용어의 뜻이나 사실은 그대로 유지한다. 뜻은 40자 안팎, 각주는 50자 안팎으로, 아래 기존 사전 항목(JSON)과 같은 말투·길이로 쓴다.\n' + STYLE_SAMPLES + '\n요청한 JSON만 출력한다(설명·코드블록·생각 과정 금지). 칸 이름과 값은 반드시 큰따옴표(")로 열고 닫는다. 값 안에서 말을 인용할 때는 ‘ ’만 쓴다. 분류(c)는 ' + CATS.join('/') + ' 중 하나.';
 
   // ── 메시지 메뉴(…)의 📖 버튼 → 이 메시지의 용어 목록 · 직접 검색 · 새 용어 분석 ──
   document.querySelectorAll('#wx-ask').forEach(button => button.remove());
@@ -985,7 +1011,14 @@
   selBtn.className = 'wx-selbtn';
   selBtn.innerHTML = '<b>俠</b> 뜻 보기';
   selBtn.hidden = true;
-  document.body.append(selBtn);
+  // 폰에서는 손잡이를 화면 밖까지 끌기 어려워서, 누를 때마다 다음 문단까지 늘려 주는 버튼을 함께 띄운다
+  const moreBtn = document.createElement('button');
+  moreBtn.type = 'button';
+  moreBtn.className = 'wx-selbtn wx-selmore';
+  moreBtn.textContent = '↓ 다음 문단까지';
+  moreBtn.hidden = true;
+  document.body.append(selBtn, moreBtn);
+  const hideSelBtn = () => { selBtn.hidden = moreBtn.hidden = true; };
   let selInfo = null;
   const WORD_MAX = 20, SENT_MAX = 1500; // 20자까지는 단어 뜻, 그보다 길면 문장·문단 풀이
   // 글자를 고르는 중인 문서. 다른 확장이 띄운 iframe 안일 수도 있다
@@ -1041,7 +1074,14 @@
       copy.querySelectorAll('.wx-face').forEach(x => x.remove());
       full = copy.textContent;
     }
-    const text = sel.toString();
+    let text = sel.toString();
+    // 폰에서는 프사를 선택에서 막지 않는 대신(막으면 손잡이가 걸릴 수 있음) 고른 글에서 이름표만 뺀다
+    const part = range.cloneContents();
+    if (part.querySelector('.wx-face')) {
+      part.querySelectorAll('.wx-face').forEach(x => x.remove());
+      part.querySelectorAll('p,div,li,br,blockquote').forEach(x => x.after('\n'));
+      text = part.textContent;
+    }
     const at = full.indexOf(text);
     const context = at < 0 ? full.slice(0, 1200) : full.slice(Math.max(0, at - 550), at + text.length + 550);
     const rects = range.getClientRects();
@@ -1050,15 +1090,24 @@
   const placeSelBtn = () => {
     const info = CFG.ON && CFG.SELECT !== false ? readSelection() : null;
     const t = info ? info.text.trim().replace(/\s+/g, ' ') : '';
-    if (!t || t.length < 2 || t.length > SENT_MAX || !/[가-힣㐀-鿿]/.test(t)) { selBtn.hidden = true; selInfo = null; return; }
-    selInfo = { ...info, text: t };
-    const sentence = t.length > WORD_MAX;
-    if (selBtn.dataset.kind !== (sentence ? 's' : 'w')) {
-      selBtn.dataset.kind = sentence ? 's' : 'w';
-      selBtn.innerHTML = '<b>俠</b> ' + (sentence ? (t.length > 120 ? '문단 풀이' : '문장 풀이') : '뜻 보기');
-    } else if (sentence) selBtn.lastChild.textContent = ' ' + (t.length > 120 ? '문단 풀이' : '문장 풀이');
+    if (!t || t.length < 2 || t.length > SENT_MAX * 4 || !/[가-힣㐀-鿿]/.test(t)) { hideSelBtn(); selInfo = null; return; }
+    const over = t.length > SENT_MAX;
+    selInfo = { ...info, text: t, over };
+    const label = over ? `너무 길어요 (${SENT_MAX}자까지)` : t.length > 120 ? '문단 풀이' : t.length > WORD_MAX ? '문장 풀이' : '뜻 보기';
+    if (selBtn.dataset.label !== label) { selBtn.dataset.label = label; selBtn.innerHTML = '<b>俠</b> ' + label; }
     selBtn.hidden = false;
     const r = info.rect, bw = selBtn.offsetWidth || 96, bh = selBtn.offsetHeight || 34;
+    moreBtn.hidden = !(touching && !info.field && !over && nextEnd());
+    if (touching) {
+      // 폰: 선택 손잡이가 지나갈 자리를 막지 않게 입력칸 바로 위에 둔다
+      const form = document.getElementById('form_sheld')?.getBoundingClientRect();
+      const bottom = form?.height && form.top > 120 ? Math.min(form.top, window.innerHeight) : window.innerHeight;
+      const mw = moreBtn.hidden ? 0 : moreBtn.offsetWidth + 8;
+      const left = Math.max(8, (window.innerWidth - bw - mw) / 2), top = bottom - bh - 10;
+      selBtn.style.left = left + mw + 'px'; moreBtn.style.left = left + 'px';
+      selBtn.style.top = moreBtn.style.top = top + 'px';
+      return;
+    }
     let x = info.field ? r.right - bw - 10 : r.right - bw / 2;
     let y = info.field ? r.top + 10 : r.bottom + 10;
     x = Math.max(8, Math.min(window.innerWidth - bw - 8, x));
@@ -1067,13 +1116,50 @@
     selBtn.style.top = Math.max(8, y) + 'px';
   };
   let selTimer = null;
+  let touching = !!window.matchMedia?.('(pointer: coarse)').matches; // 마지막 조작이 손가락(펜)이었는지
+  let pressing = false; // 마우스로 끄는 중
+  const onSelBtn = e => selBtn.contains(e.target) || moreBtn.contains(e.target);
   const queueSel = e => {
-    if (selBtn.contains(e.target)) return; // 버튼을 누르는 동작은 새로 고른 것이 아님
+    if (onSelBtn(e)) return; // 버튼을 누르는 동작은 새로 고른 것이 아님
     selDoc = e.currentTarget;
-    clearTimeout(selTimer); selTimer = setTimeout(placeSelBtn, 220);
+    clearTimeout(selTimer);
+    // 고르는 동안에는 버튼을 치운다. 떠 있으면 끌고 가는 길을 막아 선택이 끊기거나 튄다
+    if (e.type === 'selectionchange' && (pressing || touching) && !selDoc.activeElement?.matches?.('textarea,input')) hideSelBtn();
+    if (pressing) return; // 마우스를 놓으면 그때 띄운다
+    selTimer = setTimeout(placeSelBtn, touching ? 450 : 220);
+  };
+  const pressStart = e => { if (onSelBtn(e)) return; touching = e.pointerType !== 'mouse'; pressing = !touching && e.button === 0; };
+  const pressEnd = () => { pressing = false; };
+  const pressCheck = e => { if (pressing && !(e.buttons & 1)) { pressing = false; queueSel(e); } }; // 창 밖에서 놓은 경우
+  // 지금 선택이 끝난 곳에서 이 문단 끝까지, 이미 끝이면 다음 문단 끝까지 (프사·각주는 건너뜀)
+  const blockOf = n => {
+    let el = n.parentElement;
+    while (el?.parentElement && /^(inline|contents)/.test(el.ownerDocument.defaultView.getComputedStyle(el).display)) el = el.parentElement;
+    return el;
+  };
+  const nextEnd = () => {
+    const doc = liveDoc(), sel = doc.getSelection();
+    if (!sel?.rangeCount || sel.isCollapsed) return null;
+    const range = sel.getRangeAt(0), c = range.commonAncestorContainer;
+    const root = (c.nodeType === 1 ? c : c.parentElement)?.closest('.mes_text') || (doc === document ? null : doc.body);
+    if (!root) return null;
+    const w = doc.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+    let block = null, last = null;
+    while (w.nextNode()) {
+      const n = w.currentNode, len = n.data.trimEnd().length;
+      if (!len || n.parentElement.closest('.wx-face,.wx-fn,.wx-n,script,style,button,textarea,select') || range.comparePoint(n, len) <= 0) continue;
+      const b = blockOf(n);
+      if (block && b !== block) break;
+      block = b; last = [n, len];
+    }
+    return last && { range, block, last };
   };
   const followSel = () => { if (!selBtn.hidden) placeSelBtn(); };
   const watchSelection = doc => {
+    doc.addEventListener('pointerdown', pressStart, true);
+    doc.addEventListener('pointerup', pressEnd, true);
+    doc.addEventListener('pointercancel', pressEnd, true);
+    doc.addEventListener('pointermove', pressCheck, true);
     doc.addEventListener('selectionchange', queueSel);
     doc.addEventListener('select', queueSel, true);
     doc.addEventListener('mouseup', queueSel, true);
@@ -1171,11 +1257,21 @@
   ['pointerup', 'pointercancel'].forEach(t => document.addEventListener(t, () => { grab = null; }, true));
   // 버튼을 눌러도 선택·입력칸 포커스가 풀리지 않게
   selBtn.addEventListener('mousedown', e => e.preventDefault());
+  moreBtn.addEventListener('mousedown', e => e.preventDefault());
+  moreBtn.addEventListener('click', e => {
+    e.preventDefault(); e.stopPropagation();
+    const next = nextEnd();
+    if (!next) return;
+    const r = next.range.cloneRange(), sel = selDoc.getSelection();
+    r.setEnd(...next.last);
+    sel.removeAllRanges(); sel.addRange(r);
+    next.block.scrollIntoView({ block: 'center', behavior: 'smooth' });
+  });
   selBtn.addEventListener('click', e => {
     e.preventDefault(); e.stopPropagation();
     const info = selInfo;
-    selBtn.hidden = true; selInfo = null;
-    if (!info) return;
+    if (!info || info.over) return;
+    hideSelBtn(); selInfo = null;
     if (info.text.length > WORD_MAX) explainSentence(info.text, info.context);
     else explainSelection(info.text, info.context);
   });
@@ -1185,7 +1281,7 @@
     const para = text.length > 120;
     termContext = String(context || ''); termMessage = null;
     showSheet(`<div class="wx-head"><span class="wx-term">${para ? '문단 풀이' : '문장 풀이'}</span></div>` +
-      `<div class="wx-sq" title="눌러서 펼치기">${H(text)}</div><div class="wx-lookup-result" role="status">모델이 쉬운 말로 풀어 쓰는 중…</div>`, 'lookup');
+      `<div class="wx-sq" title="눌러서 펼치기"><div>${H(text)}</div></div><div class="wx-lookup-result" role="status">모델이 쉬운 말로 풀어 쓰는 중…</div>`, 'lookup');
     sheet.style.setProperty('--wx-cat', '#b5473a');
     sheet.dataset.term = '';
     const quote = sheet.querySelector('.wx-sq');
@@ -1771,7 +1867,7 @@
     q('wx_tl').onchange = e => { CFG.TIMELINE = e.target.checked; saveCfg(); sync(); hideSheet(); };
     q('wx_oncewin').onchange = e => { CFG.ONCE_WIN = Number(e.target.value) || 0; saveCfg(); redo(); };
     q('wx_once').onchange = e => { CFG.ONCE = e.target.checked; saveCfg(); sync(); redo(); };
-    q('wx_select').onchange = e => { CFG.SELECT = e.target.checked; saveCfg(); sync(); if (!CFG.SELECT) selBtn.hidden = true; };
+    q('wx_select').onchange = e => { CFG.SELECT = e.target.checked; saveCfg(); sync(); if (!CFG.SELECT) hideSelBtn(); };
     q('wx_style').onclick = e => {
       const b = e.target.closest('[data-s]');
       if (!b) return;

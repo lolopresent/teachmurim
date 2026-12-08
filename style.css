@@ -233,12 +233,13 @@ body.wx-theme-light .wx-mcard{background:#fff;color:#2b2a30;box-shadow:0 1px 4px
 /* ═══════════════ 글자를 골라 뜻 보기 버튼 ═══════════════ */
 .wx-selbtn{position:fixed;z-index:99998;display:inline-flex;align-items:center;gap:6px;margin:0;padding:6px 13px 6px 9px;border:1px solid #343944;border-radius:99px;background:#1b1e25;color:#ececec;font-family:inherit;font-size:14px;font-weight:700;line-height:1.3;white-space:nowrap;box-shadow:0 6px 18px rgba(0,0,0,.35);cursor:pointer;animation:wx-in2 .14s ease-out;-webkit-tap-highlight-color:transparent}
 .wx-selbtn[hidden]{display:none}
+.wx-selmore{padding-left:13px}
 .wx-selbtn b{display:inline-flex;align-items:center;justify-content:center;width:1.45em;height:1.45em;border:1.5px solid #b5473a;border-radius:50%;font-family:"Noto Serif KR","Noto Serif CJK KR","Batang",serif;font-size:.85em}
 .wx-selbtn:hover{filter:brightness(1.12)}
 body.wx-theme-light .wx-selbtn{border-color:#e2d9dd;background:#fffdfc;color:#2b2a30;box-shadow:0 6px 18px rgba(60,40,50,.2)}
 body.wx-off .wx-selbtn{display:none}
 /* 대사 앞 프사: 선택에 끼지 않고, 그림 위에서 끌어도 그림 대신 글자가 골라지게 */
-body:not(.wx-off) #chat .mes_text .wx-face{-webkit-user-select:none;user-select:none}
+@media (pointer:fine){body:not(.wx-off) #chat .mes_text .wx-face{-webkit-user-select:none;user-select:none}}
 body:not(.wx-off) #chat .mes_text img.wx-face{-webkit-user-drag:none;-webkit-touch-callout:none}
 @keyframes wx-in2{from{opacity:0;transform:translateY(4px)}to{opacity:1;transform:none}}
 
@@ -308,8 +309,9 @@ body.wx-theme-light #wx-sheet .wx-tlpop{box-shadow:0 10px 26px rgba(60,40,50,.18
 #wx_oncewin_row[hidden]{display:none}
 
 /* ═══════════════ 문장·문단 풀이 ═══════════════ */
-#wx-sheet .wx-sq{margin:2px 0 10px;padding:8px 11px;border-left:3px solid color-mix(in srgb,var(--wx-cat) 60%,transparent);border-radius:0 10px 10px 0;background:color-mix(in srgb,currentColor 5%,transparent);font-size:.86em;line-height:1.55;opacity:.75;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;overflow:hidden;cursor:pointer}
-#wx-sheet .wx-sq.open{display:block;-webkit-line-clamp:unset}
+#wx-sheet .wx-sq{margin:2px 0 10px;padding:8px 11px;border-left:3px solid color-mix(in srgb,var(--wx-cat) 60%,transparent);border-radius:0 10px 10px 0;background:color-mix(in srgb,currentColor 5%,transparent);font-size:.86em;line-height:1.55;opacity:.75;cursor:pointer}
+#wx-sheet .wx-sq>div{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;overflow:hidden}
+#wx-sheet .wx-sq.open>div{display:block;-webkit-line-clamp:unset}
 #wx-sheet .wx-sx{line-height:1.7;white-space:pre-line}
 #wx-sheet .wx-slab{margin:12px 0 4px;font-size:.78em;font-weight:800;opacity:.55}
 #wx-sheet .wx-sterm{display:flex;gap:8px;align-items:baseline;padding:6px 0;border-top:1px dashed color-mix(in srgb,currentColor 15%,transparent);font-size:.9em}
