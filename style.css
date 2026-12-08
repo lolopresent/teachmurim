@@ -237,6 +237,9 @@ body.wx-theme-light .wx-mcard{background:#fff;color:#2b2a30;box-shadow:0 1px 4px
 .wx-selbtn:hover{filter:brightness(1.12)}
 body.wx-theme-light .wx-selbtn{border-color:#e2d9dd;background:#fffdfc;color:#2b2a30;box-shadow:0 6px 18px rgba(60,40,50,.2)}
 body.wx-off .wx-selbtn{display:none}
+/* 대사 앞 프사: 선택에 끼지 않고, 그림 위에서 끌어도 그림 대신 글자가 골라지게 */
+body:not(.wx-off) #chat .mes_text .wx-face{-webkit-user-select:none;user-select:none}
+body:not(.wx-off) #chat .mes_text img.wx-face{-webkit-user-drag:none;-webkit-touch-callout:none}
 @keyframes wx-in2{from{opacity:0;transform:translateY(4px)}to{opacity:1;transform:none}}
 
 /* ═══════════════ 본문 속 용어 표시 ═══════════════ */

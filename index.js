@@ -1,8 +1,8 @@
 // 무협 사전 — 채팅 속 무협 용어를 색칠하고, 팝업 또는 각주로 해설
-// v1.8.1 — 변경 내역은 CHANGELOG.md
+// v1.8.2 — 변경 내역은 CHANGELOG.md
 // 기본 용어 추가: dictionary.json 에 "용어": ["분류","한자","뜻","각주(선택)"] 한 줄 추가 (줄 끝 쉼표 주의)
 (async () => { try {
-  const VERSION = '1.8.1';
+  const VERSION = '1.8.2';
   const ctx = () => SillyTavern.getContext();
   const CATS = ['무공','경지','문파','호칭','병기','강호','무림인','삼국지','선협'];
   const CAT_COLOR = { 무공: '#e5675c', 경지: '#e6a23c', 문파: '#5aa9e6', 호칭: '#b48ae6', 병기: '#9aa5b1', 강호: '#4cc38a', 무림인: '#e68ab8', 삼국지: '#d4a017', 선협: '#a875d4' };
@@ -988,21 +988,59 @@
   document.body.append(selBtn);
   let selInfo = null;
   const WORD_MAX = 20, SENT_MAX = 1500; // 20자까지는 단어 뜻, 그보다 길면 문장·문단 풀이
+  // 글자를 고르는 중인 문서. 다른 확장이 띄운 iframe 안일 수도 있다
+  let selDoc = document;
+  // iframe 안 좌표 → 바깥 화면 좌표 (겹친 iframe, 테두리·안쪽 여백, 확대·축소까지 보정)
+  const toPage = (r, doc) => {
+    let { left, top, right, bottom } = r;
+    while (doc !== document) {
+      const f = doc.defaultView?.frameElement;
+      if (!f) return null;
+      const b = f.getBoundingClientRect(), st = f.ownerDocument.defaultView.getComputedStyle(f);
+      const sx = f.offsetWidth ? b.width / f.offsetWidth : 1, sy = f.offsetHeight ? b.height / f.offsetHeight : 1;
+      const ox = f.clientLeft + (parseFloat(st.paddingLeft) || 0), oy = f.clientTop + (parseFloat(st.paddingTop) || 0);
+      left = b.left + (left + ox) * sx; right = b.left + (right + ox) * sx;
+      top = b.top + (top + oy) * sy; bottom = b.top + (bottom + oy) * sy;
+      doc = f.ownerDocument;
+    }
+    return { left, top, right, bottom };
+  };
+  // iframe이 닫히거나 새로 그려졌으면 바깥 문서로 돌아온다
+  const liveDoc = () => {
+    for (let d = selDoc; d !== document;) {
+      const f = d.defaultView?.frameElement;
+      if (!f?.isConnected || f.contentDocument !== d || !f.getClientRects().length) { selDoc = document; break; }
+      d = f.ownerDocument;
+    }
+    return selDoc;
+  };
   const readSelection = () => {
-    const a = document.activeElement;
+    const doc = liveDoc();
+    const info = readSelectionIn(doc);
+    if (!info || doc === document) return info;
+    const rect = toPage(info.rect, doc);
+    return rect && { ...info, rect };
+  };
+  const readSelectionIn = doc => {
+    const a = doc.activeElement;
     if (a && (a.tagName === 'TEXTAREA' || (a.tagName === 'INPUT' && /^(text|search)$/i.test(a.type))) && !sheet.contains(a) && !a.closest('.wx-set')) {
       const s0 = a.selectionStart, s1 = a.selectionEnd, v = a.value || '';
       // 입력칸에 선택된 글자가 있을 때만 입력칸 기준 (채팅 입력칸은 늘 커서만 있으므로 아래 화면 선택으로 넘어감)
       if (s0 != null && s1 > s0) return { text: v.slice(s0, s1), context: v.slice(Math.max(0, s0 - 550), s1 + 550), rect: a.getBoundingClientRect(), field: true };
     }
-    const sel = window.getSelection();
+    const sel = doc.getSelection();
     if (!sel || sel.isCollapsed || !sel.rangeCount) return null;
     const range = sel.getRangeAt(0);
     const node = range.commonAncestorContainer;
     const el = node.nodeType === 1 ? node : node.parentElement;
     if (!el || sheet.contains(el) || el.closest('.wx-set, .wx-selbtn')) return null;
     const block = el.closest('p, li, td, blockquote, .mes_text') || el.closest('div') || el;
-    const full = block.textContent || '';
+    let full = block.textContent || '';
+    if (block.querySelector('.wx-face')) { // 프사 이름표는 앞뒤 문맥에서도 뺀다
+      const copy = block.cloneNode(true);
+      copy.querySelectorAll('.wx-face').forEach(x => x.remove());
+      full = copy.textContent;
+    }
     const text = sel.toString();
     const at = full.indexOf(text);
     const context = at < 0 ? full.slice(0, 1200) : full.slice(Math.max(0, at - 550), at + text.length + 550);
@@ -1029,12 +1067,108 @@
     selBtn.style.top = Math.max(8, y) + 'px';
   };
   let selTimer = null;
-  const queueSel = () => { clearTimeout(selTimer); selTimer = setTimeout(placeSelBtn, 220); };
-  document.addEventListener('selectionchange', queueSel);
-  document.addEventListener('select', queueSel, true);
-  document.addEventListener('mouseup', queueSel, true);
-  document.addEventListener('touchend', queueSel, true);
-  window.addEventListener('scroll', () => { if (!selBtn.hidden) placeSelBtn(); }, true);
+  const queueSel = e => {
+    if (selBtn.contains(e.target)) return; // 버튼을 누르는 동작은 새로 고른 것이 아님
+    selDoc = e.currentTarget;
+    clearTimeout(selTimer); selTimer = setTimeout(placeSelBtn, 220);
+  };
+  const followSel = () => { if (!selBtn.hidden) placeSelBtn(); };
+  const watchSelection = doc => {
+    doc.addEventListener('selectionchange', queueSel);
+    doc.addEventListener('select', queueSel, true);
+    doc.addEventListener('mouseup', queueSel, true);
+    doc.addEventListener('touchend', queueSel, true);
+  };
+  watchSelection(document);
+  window.addEventListener('scroll', followSel, true);
+  // ── 다른 확장이 띄운 iframe(srcdoc 등 같은 출처) 안에서도 글자를 고를 수 있게 ──
+  // 같은 함수를 다시 걸어도 한 번만 등록되므로, 문서가 새로 그려질 때마다 마음 놓고 다시 건다.
+  // 다른 사이트를 띄운 iframe이나 막아 둔(sandbox) iframe은 브라우저가 접근을 막아서 건너뛴다.
+  const frameClick = () => hideSheet();
+  const frameKey = e => { if (e.key === 'Escape') hideSheet(); };
+  const watchFrame = f => {
+    f.addEventListener('load', onFrameLoad);
+    let doc = null;
+    try { doc = f.contentDocument; } catch {}
+    if (!doc?.documentElement) return;
+    watchSelection(doc);
+    doc.addEventListener('scroll', followSel, true);
+    doc.addEventListener('click', frameClick);
+    doc.addEventListener('keydown', frameKey);
+    watchFramesIn(doc);
+  };
+  const onFrameLoad = e => watchFrame(e.currentTarget);
+  const frameRoots = new WeakSet();
+  const watchFramesIn = doc => {
+    for (const f of doc.getElementsByTagName('iframe')) watchFrame(f);
+    const root = doc.documentElement;
+    if (frameRoots.has(root)) return;
+    frameRoots.add(root);
+    new MutationObserver(records => {
+      for (const { addedNodes, removedNodes } of records) {
+        for (const n of addedNodes) {
+          if (n.nodeType !== 1) continue;
+          if (n.tagName === 'IFRAME') watchFrame(n);
+          else for (const f of n.getElementsByTagName('iframe')) watchFrame(f);
+        }
+        if (removedNodes.length && selDoc !== document && !selBtn.hidden) followSel(); // 고르던 패널이 닫힘
+      }
+    }).observe(root, { childList: true, subtree: true });
+  };
+  watchFramesIn(document);
+  // ── 대사 앞 프사(다른 확장이 본문에 넣은 작은 그림)가 선택에 끼지 않게 ──
+  // 그림이 언제 들어오고 얼마나 큰지 미리 알 수 없어서, 본문을 누르는 순간에 찾아 표시만 해 둔다 (스타일은 style.css)
+  const FACE_MAX = 120;
+  const FACE_NAME = /(?:^|[\s_-])(?:avatars?|ava|pfp|faces?|portraits?|profile|speaker|프사)(?=$|[\s_-])/i;
+  const FACE_SKIP = '.wx,.wx-candidate,.wx-ambiguous,.wx-n,.wx-fn';
+  // 이름표 정도의 짧은 글만 프사로 본다. 대사가 든 요소를 못 고르게 만들면 안 된다
+  const labelOnly = el => {
+    const t = el.textContent.trim();
+    return !t || (t.length <= 12 && !/["“”‘’「」『』.,!?…~]/.test(t) && !el.querySelector('q,p,em,blockquote'));
+  };
+  const small = el => { const r = el.getBoundingClientRect(); return r.width > 0 && r.width <= FACE_MAX && r.height <= FACE_MAX; };
+  const markFaces = root => {
+    root.querySelectorAll('img:not(.wx-face)').forEach(img => { if (small(img)) img.classList.add('wx-face'); });
+    root.querySelectorAll('[class]:not(.wx-face):not(img)').forEach(el => {
+      if (FACE_NAME.test(el.getAttribute('class') || '') && !el.matches('p,q') && !el.closest(FACE_SKIP) && labelOnly(el) &&
+        (el.textContent.trim() || small(el))) el.classList.add('wx-face');
+    });
+  };
+  document.addEventListener('pointerdown', e => {
+    if (!CFG.ON || CFG.SELECT === false) return;
+    const mes = e.target.closest?.('#chat .mes');
+    if (!mes) return;
+    [mes.previousElementSibling, mes, mes.nextElementSibling].forEach(m => m?.querySelectorAll('.mes_text').forEach(markFaces));
+    // 프사 위에서는 브라우저가 선택을 시작해 주지 않으니, 마우스로 끌면 프사 바로 뒤 글자부터 직접 골라 준다
+    grab = null;
+    if (e.pointerType !== 'mouse' || e.button !== 0 || e.shiftKey) return;
+    for (let el = e.target; el && el !== mes; el = el.parentElement) if (el.classList.contains('wx-face')) grab = { el, x: e.clientX, y: e.clientY, on: false };
+  }, true);
+  let grab = null;
+  const caretAt = (x, y) => {
+    const p = document.caretPositionFromPoint?.(x, y);
+    if (p) return [p.offsetNode, p.offset];
+    const r = document.caretRangeFromPoint?.(x, y);
+    return r ? [r.startContainer, r.startOffset] : null;
+  };
+  document.addEventListener('pointermove', e => {
+    if (!grab) return;
+    if (!(e.buttons & 1) || !grab.el.isConnected) { grab = null; return; }
+    if (!grab.on && Math.hypot(e.clientX - grab.x, e.clientY - grab.y) < 5) return; // 프사를 그냥 누른 것
+    const to = caretAt(e.clientX, e.clientY);
+    const at = to && (to[0].nodeType === 1 ? to[0] : to[0].parentElement);
+    if (!at?.closest('#chat .mes_text') || at.closest('.wx-face')) return;
+    const sel = window.getSelection();
+    if (!grab.on) {
+      const r = document.createRange();
+      r.setStartAfter(grab.el);
+      sel.collapse(r.startContainer, r.startOffset);
+      grab.on = true;
+    }
+    sel.extend(...to);
+  }, true);
+  document.addEventListener('dragstart', e => { if (grab) e.preventDefault(); }, true); // 파이어폭스: 그림이 끌려 나오지 않게
+  ['pointerup', 'pointercancel'].forEach(t => document.addEventListener(t, () => { grab = null; }, true));
   // 버튼을 눌러도 선택·입력칸 포커스가 풀리지 않게
   selBtn.addEventListener('mousedown', e => e.preventDefault());
   selBtn.addEventListener('click', e => {
