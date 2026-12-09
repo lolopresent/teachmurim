@@ -555,11 +555,16 @@
     }
     if (!changedMessages.size) return;
     clearTimeout(timer);
-    timer = setTimeout(() => {
+    const flush = () => {
+      // 본문 글자를 고르는 중에 다시 칠하면 선택이 풀리므로, 선택이 끝날 때까지 미룬다
+      const sel = window.getSelection();
+      if (sel && !sel.isCollapsed && sel.anchorNode?.parentElement?.closest('#chat')) { timer = setTimeout(flush, 700); return; }
       const batch = [...changedMessages];
       changedMessages.clear();
       run(batch);
-    }, 250);
+      observer.takeRecords(); // 방금 우리가 칠한 변화는 다시 감지하지 않음 (다른 확장과 서로 고치며 반복되는 것 방지)
+    };
+    timer = setTimeout(flush, 250);
   });
   observer.observe(document.body, { childList: true, subtree: true, characterData: true });
 
